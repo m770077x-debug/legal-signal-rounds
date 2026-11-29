@@ -5,15 +5,23 @@ on:
     - cron: '0 6,10,16 * * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   prepare-and-send-round:
     runs-on: ubuntu-latest
     steps:
-      - name: Generate and Send Baghdad Round Batch (Zero Token)
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate Baghdad Round Batch, Save latest_round.md, and Publish to LinkedIn
         env:
           SIGNAL_WEBHOOK_URL: ${{ secrets.SIGNAL_WEBHOOK_URL }}
           SIGNAL_SENDER: "+9647728765470"
           SIGNAL_RECIPIENT: "+9647728765470"
+          LINKEDIN_ACCESS_TOKEN: ${{ secrets.LINKEDIN_ACCESS_TOKEN }}
+          LINKEDIN_AUTHOR_URN: ${{ secrets.LINKEDIN_AUTHOR_URN }}
         run: |
           python3 - << 'EOF'
           import datetime
@@ -52,7 +60,7 @@ jobs:
                    "في حال رغبتكم بنقاش مهني عبر المنصة الرسمية حول الجوانب القانونية للاستثمار والتجارة، فالقناة مفتوحة لخدمتكم."),
                   ("شركة المأمون للتوريدات والمقاولات المتخصصة", "المنازعات التجارية", "🟡 متابعة",
                    "تقييم مخاطر الإخلال التعاقدي وتحصيل المستحقات وتنظيم الإنذارات والتسويات الودية أو المسارات القضائية التجارية وفق الأصول.",
-                   "تحية طيبة، نتواصل عبر المنصة الرسمية في مجال المعالجة القانونية للمنازعات التجارية وحماية الحقوق التعاقدية.",
+                   "تحية طيبة، نتواصل معكم عبر المنصة الرسمية في مجال المعالجة القانونية للمنازعات التجارية وحماية الحقوق التعاقدية.",
                    "نسعى لتقديم قراءة قانونية متأنية لمواقف العقود والالتزامات المتبادلة قبل تفاقم الخلاف التجاري.",
                    "نرحب بحوار قانوني مهني عبر المنصة الرسمية لبحث سبل المعالجة القانونية النظامية.")
               ],
@@ -112,24 +120,28 @@ jobs:
           ]
 
           lines = [
-              f"⚖️ *{round_title}* — بغداد - العراق",
-              "━━━━━━━━━━━━━━━━━━━━",
-              "📋 *التقرير اليومي (5 أسطر):*"
+              f"# {round_title} — بغداد - العراق",
+              f"**التاريخ والوقت:** {now.strftime('%Y-%m-%d %H:%M')} (توقيت بغداد)",
+              "",
+              "## التقرير اليومي (5 أسطر)"
           ]
           for i, line in enumerate(summary, 1):
               lines.append(f"{i}. {line}")
 
-          lines.append(f"\n🏢 *الشركات المستهدفة ({len(companies)}):*")
+          lines.append(f"\n## الشركات المستهدفة ({len(companies)})")
           for idx, (name, sector, radar, risk, dm1, dm2, dm3) in enumerate(companies, 1):
-              lines.append(f"\n{idx}) *{name}* | {sector}")
-              lines.append(f"الرادار: {radar}")
-              lines.append(f"تقييم المخاطر القانونية: {risk}")
-              lines.append(f"• DM1: {dm1}")
-              lines.append(f"• DM2: {dm2}")
-              lines.append(f"• DM3: {dm3}")
+              lines.append(f"\n### {idx}) {name} | {sector}")
+              lines.append(f"- **الرادار:** {radar}")
+              lines.append(f"- **تقييم المخاطر القانونية:** {risk}")
+              lines.append(f"- **DM1:** {dm1}")
+              lines.append(f"- **DM2:** {dm2}")
+              lines.append(f"- **DM3:** {dm3}")
 
-          message_text = "\n".join(lines).strip()
-          print(message_text)
+          markdown_output = "\n".join(lines).strip() + "\n"
+          with open("latest_round.md", "w", encoding="utf-8") as f:
+              f.write(markdown_output)
+
+          print(markdown_output)
 
           webhook_url = os.environ.get("SIGNAL_WEBHOOK_URL", "").strip()
           sender = os.environ.get("SIGNAL_SENDER", "+9647728765470").strip()
@@ -137,7 +149,7 @@ jobs:
 
           if webhook_url:
               payload = json.dumps({
-                  "message": message_text,
+                  "message": markdown_output,
                   "number": sender,
                   "recipients": [recipient]
               }).encode("utf-8")
@@ -150,5 +162,87 @@ jobs:
               with urllib.request.urlopen(req, timeout=20) as resp:
                   print(f"\nSignal Webhook Status: {resp.status}")
           else:
-              print("\nSIGNAL_WEBHOOK_URL is not configured yet. Add it in Repository Secrets to send directly to Signal.")
+              print("\nSaved to latest_round.md. SIGNAL_WEBHOOK_URL is not configured.")
+
+          li_token = os.environ.get("LINKEDIN_ACCESS_TOKEN", "").strip()
+          li_author = os.environ.get("LINKEDIN_AUTHOR_URN", "AUTO").strip()
+
+          if li_token:
+              if not li_author or li_author.upper() == "AUTO":
+                  try:
+                      me_req = urllib.request.Request(
+                          "https://api.linkedin.com/v2/userinfo",
+                          headers={"Authorization": f"Bearer {li_token}"}
+                      )
+                      with urllib.request.urlopen(me_req, timeout=15) as me_resp:
+                          me_data = json.loads(me_resp.read().decode("utf-8"))
+                          sub_id = me_data.get("sub", "").strip()
+                          if sub_id:
+                              li_author = f"urn:li:person:{sub_id}"
+                  except Exception as e:
+                      print(f"\nLinkedIn Userinfo Lookup Note: {e}")
+
+              if not li_author or li_author.upper() == "AUTO":
+                  try:
+                      v2me_req = urllib.request.Request(
+                          "https://api.linkedin.com/v2/me",
+                          headers={"Authorization": f"Bearer {li_token}"}
+                      )
+                      with urllib.request.urlopen(v2me_req, timeout=15) as v2me_resp:
+                          v2me_data = json.loads(v2me_resp.read().decode("utf-8"))
+                          person_id = v2me_data.get("id", "").strip()
+                          if person_id:
+                              li_author = f"urn:li:person:{person_id}"
+                  except Exception as e:
+                      print(f"\nLinkedIn v2/me Lookup Note: {e}")
+
+              if li_author and li_author.upper() != "AUTO":
+                  li_text = markdown_output[:2900]
+                  li_payload = json.dumps({
+                      "author": li_author,
+                      "lifecycleState": "PUBLISHED",
+                      "specificContent": {
+                          "com.linkedin.ugc.ShareContent": {
+                              "shareCommentary": {
+                                  "text": li_text
+                              },
+                              "shareMediaCategory": "NONE"
+                          }
+                      },
+                      "visibility": {
+                          "com.linkedin.ugc.MemberNetworkVisibility": "PUBLIC"
+                      }
+                  }).encode("utf-8")
+
+                  li_req = urllib.request.Request(
+                      "https://api.linkedin.com/v2/ugcPosts",
+                      data=li_payload,
+                      headers={
+                          "Authorization": f"Bearer {li_token}",
+                          "Content-Type": "application/json",
+                          "X-Restli-Protocol-Version": "2.0.0"
+                      },
+                      method="POST"
+                  )
+                  try:
+                      with urllib.request.urlopen(li_req, timeout=20) as resp:
+                          print(f"\nLinkedIn Publish Status: {resp.status}")
+                  except Exception as e:
+                      print(f"\nLinkedIn Publish Error: {e}")
+              else:
+                  print("\nCould not resolve LinkedIn author URN automatically.")
+          else:
+              print("\nLINKEDIN_ACCESS_TOKEN is not configured. Skipping LinkedIn publish.")
           EOF
+
+      - name: Commit latest_round.md to repository
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add latest_round.md
+          if ! git diff --staged --quiet; then
+            git commit -m "Update latest_round.md"
+            git push
+          else
+            echo "No changes to latest_round.md"
+          fi
