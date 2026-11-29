@@ -6,15 +6,23 @@ on:
   workflow_dispatch:
 
 jobs:
-  prepare-round:
+  prepare-and-send-round:
     runs-on: ubuntu-latest
     steps:
-      - name: Generate Baghdad Round Batch (Zero Token)
+      - name: Generate and Send Baghdad Round Batch (Zero Token)
+        env:
+          SIGNAL_WEBHOOK_URL: ${{ secrets.SIGNAL_WEBHOOK_URL }}
+          SIGNAL_SENDER: "+9647728765470"
+          SIGNAL_RECIPIENT: "+9647728765470"
         run: |
           python3 - << 'EOF'
           import datetime
+          import json
+          import os
+          import urllib.request
 
-          now = datetime.datetime.utcnow() + datetime.timedelta(hours=3)
+          tz_baghdad = datetime.timezone(datetime.timedelta(hours=3))
+          now = datetime.datetime.now(tz_baghdad)
           hour = now.hour
           day_idx = now.day % 3
 
@@ -103,17 +111,44 @@ jobs:
               "التزام كامل بأخلاقيات نقابة المحامين العراقيين دون أي أسعار أو وعود بنتائج."
           ]
 
-          print(f"=== {round_title} — بغداد - العراق ===")
-          print("التقرير اليومي (5 أسطر):")
+          lines = [
+              f"⚖️ *{round_title}* — بغداد - العراق",
+              "━━━━━━━━━━━━━━━━━━━━",
+              "📋 *التقرير اليومي (5 أسطر):*"
+          ]
           for i, line in enumerate(summary, 1):
-              print(f"{i}. {line}")
+              lines.append(f"{i}. {line}")
 
-          print("\nالشركات المستهدفة:")
+          lines.append(f"\n🏢 *الشركات المستهدفة ({len(companies)}):*")
           for idx, (name, sector, radar, risk, dm1, dm2, dm3) in enumerate(companies, 1):
-              print(f"\n{idx}) {name} | {sector}")
-              print(f"الرادار: {radar}")
-              print(f"تقييم المخاطر القانونية: {risk}")
-              print(f"• DM1: {dm1}")
-              print(f"• DM2: {dm2}")
-              print(f"• DM3: {dm3}")
+              lines.append(f"\n{idx}) *{name}* | {sector}")
+              lines.append(f"الرادار: {radar}")
+              lines.append(f"تقييم المخاطر القانونية: {risk}")
+              lines.append(f"• DM1: {dm1}")
+              lines.append(f"• DM2: {dm2}")
+              lines.append(f"• DM3: {dm3}")
+
+          message_text = "\n".join(lines).strip()
+          print(message_text)
+
+          webhook_url = os.environ.get("SIGNAL_WEBHOOK_URL", "").strip()
+          sender = os.environ.get("SIGNAL_SENDER", "+9647728765470").strip()
+          recipient = os.environ.get("SIGNAL_RECIPIENT", "+9647728765470").strip()
+
+          if webhook_url:
+              payload = json.dumps({
+                  "message": message_text,
+                  "number": sender,
+                  "recipients": [recipient]
+              }).encode("utf-8")
+              req = urllib.request.Request(
+                  webhook_url,
+                  data=payload,
+                  headers={"Content-Type": "application/json"},
+                  method="POST"
+              )
+              with urllib.request.urlopen(req, timeout=20) as resp:
+                  print(f"\nSignal Webhook Status: {resp.status}")
+          else:
+              print("\nSIGNAL_WEBHOOK_URL is not configured yet. Add it in Repository Secrets to send directly to Signal.")
           EOF
